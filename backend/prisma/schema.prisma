@@ -1,0 +1,242 @@
+generator client {
+  provider      = "prisma-client-js"
+  binaryTargets = ["native", "debian-openssl-3.0.x"]
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  ADMIN
+  STAFF
+}
+
+enum LocationType {
+  WAREHOUSE
+  STORE
+  SERVICE_CENTRE
+}
+
+enum Category {
+  PHONE
+  LAPTOP
+  TELEVISION
+}
+
+enum UnitKind {
+  NEW
+  DEMO
+}
+
+enum UnitState {
+  IN_STOCK
+  FAULTY
+  AT_SERVICE_CENTRE
+  IN_TRANSIT
+  SOLD
+}
+
+enum TransferStatus {
+  DISPATCHED
+  RECEIVED
+  CANCELLED
+}
+
+enum CountStatus {
+  OPEN
+  COMPLETED
+}
+
+enum ImportStatus {
+  QUEUED
+  PROCESSING
+  DONE
+  FAILED
+}
+
+enum LedgerType {
+  RECEIVED
+  IMPORTED
+  TRANSFER_DISPATCHED
+  TRANSFER_RECEIVED
+  TRANSFER_CANCELLED
+  FAULT_REPORTED
+  SOLD
+  COUNT_MISSING
+}
+
+model Organisation {
+  id         String         @id @default(cuid())
+  name       String
+  createdAt  DateTime       @default(now())
+  users      User[]
+  locations  Location[]
+  products   Product[]
+  units      Unit[]
+  ledger     LedgerEntry[]
+  receivings Receiving[]
+  transfers  Transfer[]
+  counts     CountSession[]
+  imports    ImportJob[]
+}
+
+model User {
+  id             String       @id @default(cuid())
+  organisationId String
+  organisation   Organisation @relation(fields: [organisationId], references: [id])
+  name           String
+  email          String       @unique
+  passwordHash   String
+  role           Role         @default(STAFF)
+  active         Boolean      @default(true)
+  createdAt      DateTime     @default(now())
+}
+
+model Location {
+  id             String       @id @default(cuid())
+  organisationId String
+  organisation   Organisation @relation(fields: [organisationId], references: [id])
+  name           String
+  code           String
+  type           LocationType
+  active         Boolean      @default(true)
+  createdAt      DateTime     @default(now())
+
+  @@unique([organisationId, code])
+}
+
+model Product {
+  id             String       @id @default(cuid())
+  organisationId String
+  organisation   Organisation @relation(fields: [organisationId], references: [id])
+  category       Category
+  brand          String
+  model          String
+  sku            String
+  createdAt      DateTime     @default(now())
+  units          Unit[]
+
+  @@unique([organisationId, sku])
+}
+
+model Unit {
+  id             String         @id @default(cuid())
+  organisationId String
+  organisation   Organisation   @relation(fields: [organisationId], references: [id])
+  productId      String
+  product        Product        @relation(fields: [productId], references: [id])
+  identifier     String
+  kind           UnitKind       @default(NEW)
+  state          UnitState      @default(IN_STOCK)
+  locationId     String?
+  receivingId    String?
+  receiving      Receiving?     @relation(fields: [receivingId], references: [id])
+  soldAt         DateTime?
+  createdAt      DateTime       @default(now())
+  updatedAt      DateTime       @updatedAt
+  ledger         LedgerEntry[]
+  transferItems  TransferItem[]
+
+  @@unique([organisationId, identifier])
+  @@index([organisationId, state])
+  @@index([organisationId, locationId])
+}
+
+model Receiving {
+  id             String       @id @default(cuid())
+  organisationId String
+  organisation   Organisation @relation(fields: [organisationId], references: [id])
+  locationId     String
+  reference      String
+  supplier       String       @default("")
+  createdById    String
+  createdAt      DateTime     @default(now())
+  units          Unit[]
+
+  @@index([organisationId, createdAt])
+}
+
+model Transfer {
+  id             String         @id @default(cuid())
+  organisationId String
+  organisation   Organisation   @relation(fields: [organisationId], references: [id])
+  fromLocationId String
+  toLocationId   String
+  status         TransferStatus @default(DISPATCHED)
+  createdById    String
+  createdAt      DateTime       @default(now())
+  receivedAt     DateTime?
+  items          TransferItem[]
+
+  @@index([organisationId, createdAt])
+}
+
+model TransferItem {
+  id         String    @id @default(cuid())
+  transferId String
+  transfer   Transfer  @relation(fields: [transferId], references: [id], onDelete: Cascade)
+  unitId     String
+  unit       Unit      @relation(fields: [unitId], references: [id])
+  fromState  UnitState
+
+  @@unique([transferId, unitId])
+}
+
+model CountSession {
+  id             String       @id @default(cuid())
+  organisationId String
+  organisation   Organisation @relation(fields: [organisationId], references: [id])
+  locationId     String
+  status         CountStatus  @default(OPEN)
+  scanned        String[]
+  result         Json?
+  createdById    String
+  createdAt      DateTime     @default(now())
+  completedAt    DateTime?
+
+  @@index([organisationId, createdAt])
+}
+
+model ImportJob {
+  id             String       @id @default(cuid())
+  organisationId String
+  organisation   Organisation @relation(fields: [organisationId], references: [id])
+  fileName       String
+  status         ImportStatus @default(QUEUED)
+  totalRows      Int          @default(0)
+  importedRows   Int          @default(0)
+  errorRows      Int          @default(0)
+  errors         Json?
+  csv            String       @db.Text
+  createdById    String
+  createdAt      DateTime     @default(now())
+  finishedAt     DateTime?
+
+  @@index([organisationId, createdAt])
+}
+
+// Append-only history of every stock movement. Updates and deletes are blocked
+// by a database trigger (see src/bootstrap.ts).
+model LedgerEntry {
+  id             String       @id @default(cuid())
+  organisationId String
+  organisation   Organisation @relation(fields: [organisationId], references: [id])
+  unitId         String
+  unit           Unit         @relation(fields: [unitId], references: [id])
+  identifier     String
+  type           LedgerType
+  fromLocationId String?
+  toLocationId   String?
+  fromState      UnitState?
+  toState        UnitState?
+  refType        String?
+  refId          String?
+  note           String       @default("")
+  actorId        String?
+  createdAt      DateTime     @default(now())
+
+  @@index([organisationId, createdAt])
+  @@index([unitId])
+}
