@@ -32,8 +32,7 @@ export async function enqueueImport(jobId: string) {
 
 export async function pingRedis(): Promise<'ok' | 'unavailable'> {
   try {
-    const client = await withTimeout(getImportQueue().client, 1500);
-    await withTimeout(client.ping(), 1500);
+    await withTimeout(getImportQueue().waitUntilReady(), 1500);
     return 'ok';
   } catch {
     return 'unavailable';
