@@ -68,55 +68,59 @@ enum LedgerType {
 }
 
 model Organisation {
-  id         String         @id @default(cuid())
-  name       String
-  createdAt  DateTime       @default(now())
-  users      User[]
-  locations  Location[]
-  products   Product[]
-  units      Unit[]
-  ledger     LedgerEntry[]
-  receivings Receiving[]
-  transfers  Transfer[]
-  counts     CountSession[]
-  imports    ImportJob[]
+  id             String          @id @default(cuid())
+  name           String
+  createdAt      DateTime        @default(now())
+  users          User[]
+  locations      Location[]
+  products       Product[]
+  units          Unit[]
+  ledger         LedgerEntry[]
+  receivings     Receiving[]
+  transfers      Transfer[]
+  counts         CountSession[]
+  imports        ImportJob[]
+  stockMovements StockMovement[]
 }
 
 model User {
-  id             String       @id @default(cuid())
+  id             String          @id @default(cuid())
   organisationId String
-  organisation   Organisation @relation(fields: [organisationId], references: [id])
+  organisation   Organisation    @relation(fields: [organisationId], references: [id])
   name           String
-  email          String       @unique
+  email          String          @unique
   passwordHash   String
-  role           Role         @default(STAFF)
-  active         Boolean      @default(true)
-  createdAt      DateTime     @default(now())
+  role           Role            @default(STAFF)
+  active         Boolean         @default(true)
+  createdAt      DateTime        @default(now())
+  stockMovements StockMovement[] @relation("StockMovementActor")
 }
 
 model Location {
-  id             String       @id @default(cuid())
+  id             String          @id @default(cuid())
   organisationId String
-  organisation   Organisation @relation(fields: [organisationId], references: [id])
+  organisation   Organisation    @relation(fields: [organisationId], references: [id])
   name           String
   code           String
   type           LocationType
-  active         Boolean      @default(true)
-  createdAt      DateTime     @default(now())
+  active         Boolean         @default(true)
+  createdAt      DateTime        @default(now())
+  stockMovements StockMovement[]
 
   @@unique([organisationId, code])
 }
 
 model Product {
-  id             String       @id @default(cuid())
+  id             String          @id @default(cuid())
   organisationId String
-  organisation   Organisation @relation(fields: [organisationId], references: [id])
+  organisation   Organisation    @relation(fields: [organisationId], references: [id])
   category       Category
   brand          String
   model          String
   sku            String
-  createdAt      DateTime     @default(now())
+  createdAt      DateTime        @default(now())
   units          Unit[]
+  stockMovements StockMovement[]
 
   @@unique([organisationId, sku])
 }
@@ -217,8 +221,8 @@ model ImportJob {
   @@index([organisationId, createdAt])
 }
 
-// Append-only history of every stock movement. Updates and deletes are blocked
-// by a database trigger (see src/bootstrap.ts).
+// Append-only history of every serial-tracked device movement.
+// Updates and deletes are blocked by a database trigger.
 model LedgerEntry {
   id             String       @id @default(cuid())
   organisationId String
@@ -239,4 +243,36 @@ model LedgerEntry {
 
   @@index([organisationId, createdAt])
   @@index([unitId])
+}
+
+// Append-only history of quantity-based stock movements.
+// Positive quantities increase stock; negative quantities decrease stock.
+// Corrections are recorded as new movements linked to the original.
+model StockMovement {
+  id String @id @default(cuid())
+
+  organisationId String
+  organisation   Organisation @relation(fields: [organisationId], references: [id])
+
+  productId String
+  product   Product @relation(fields: [productId], references: [id])
+
+  locationId String
+  location   Location @relation(fields: [locationId], references: [id])
+
+  quantity Int
+
+  actorId String
+  actor   User   @relation("StockMovementActor", fields: [actorId], references: [id])
+
+  businessDate DateTime @default(now()) @db.Date
+  createdAt    DateTime @default(now())
+
+  correctionOfId String?
+  correctionOf   StockMovement?  @relation("StockMovementCorrections", fields: [correctionOfId], references: [id], onDelete: Restrict)
+  corrections    StockMovement[] @relation("StockMovementCorrections")
+
+  @@unique([correctionOfId])
+  @@index([organisationId, productId, locationId, businessDate])
+  @@index([organisationId, createdAt])
 }

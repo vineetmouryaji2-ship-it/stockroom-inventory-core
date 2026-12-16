@@ -1,7 +1,10 @@
 import request from 'supertest';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { createApp } from '../src/app';
-import { ensureLedgerImmutable } from '../src/bootstrap';
+import {
+  ensureLedgerImmutable,
+  ensureStockMovementImmutable,
+} from '../src/bootstrap';
 import { prisma } from '../src/db';
 
 // These tests need a PostgreSQL database (DATABASE_URL) with the schema pushed. Redis is not needed.
@@ -46,11 +49,13 @@ async function unitByIdentifier(s: Session, identifier: string) {
 describe.skipIf(!run)('StockRoom API', () => {
   let a: Session;
   let b: Session;
-  beforeAll(async () => {
-    await ensureLedgerImmutable();
-    a = await signUp('a');
-    b = await signUp('b');
-  });
+ beforeAll(async () => {
+  await ensureLedgerImmutable();
+  await ensureStockMovementImmutable();
+
+  a = await signUp('a');
+  b = await signUp('b');
+});
 
   it('tenant test: one organisation cannot read another organisation\'s units', async () => {
     const product = await newProduct(a, 'TEN-1');
@@ -144,5 +149,184 @@ describe.skipIf(!run)('StockRoom API', () => {
     const entry = await prisma.ledgerEntry.findFirstOrThrow();
     await expect(prisma.ledgerEntry.update({ where: { id: entry.id }, data: { note: 'tampered' } })).rejects.toThrow();
     await expect(prisma.ledgerEntry.delete({ where: { id: entry.id } })).rejects.toThrow();
+    });
+  it('creates stock movements and calculates stock-on-hand from their sum', async () => {
+    const product = await newProduct(a, 'MOVEMENT-1');
+
+    const stockIn = await request(app)
+      .post('/api/movements')
+      .set(auth(a))
+      .send({
+        productId: product,
+        locationId: a.locations['WH-MAIN'],
+        quantity: 20,
+      });
+
+    expect(stockIn.status).toBe(201);
+    expect(stockIn.body.actorId).toBeTruthy();
+    expect(stockIn.body.createdAt).toBeTruthy();
+
+    const stockOut = await request(app)
+      .post('/api/movements')
+      .set(auth(a))
+      .send({
+        productId: product,
+        locationId: a.locations['WH-MAIN'],
+        quantity: -5,
+      });
+
+    expect(stockOut.status).toBe(201);
+
+    const balance = await request(app)
+      .get(`/api/movements/stock-on-hand?productId=${product}`)
+      .set(auth(a));
+
+    expect(balance.status).toBe(200);
+    expect(balance.body.items).toHaveLength(1);
+    expect(balance.body.items[0].quantityOnHand).toBe(15);
+  });
+
+  it('does not allow one organisation to read another organisation movements', async () => {
+    const product = await newProduct(a, 'MOVEMENT-TENANT-1');
+
+    const created = await request(app)
+      .post('/api/movements')
+      .set(auth(a))
+      .send({
+        productId: product,
+        locationId: a.locations['WH-MAIN'],
+        quantity: 10,
+      });
+
+    expect(created.status).toBe(201);
+
+    const otherOrganisation = await request(app)
+      .get('/api/movements')
+      .set(auth(b));
+
+    expect(otherOrganisation.status).toBe(200);
+    expect(
+      otherOrganisation.body.items.some(
+        (movement: { id: string }) => movement.id === created.body.id,
+      ),
+    ).toBe(false);
+  });
+
+  it('rejects update and delete requests for stock movements', async () => {
+    const product = await newProduct(a, 'MOVEMENT-IMMUTABLE-1');
+
+    const created = await request(app)
+      .post('/api/movements')
+      .set(auth(a))
+      .send({
+        productId: product,
+        locationId: a.locations['WH-MAIN'],
+        quantity: 8,
+      });
+
+    expect(created.status).toBe(201);
+
+    const id = created.body.id;
+
+    expect(
+      (await request(app).put(`/api/movements/${id}`).set(auth(a)).send({ quantity: 100 })).status,
+    ).toBe(405);
+
+    expect(
+      (await request(app).patch(`/api/movements/${id}`).set(auth(a)).send({ quantity: 100 })).status,
+    ).toBe(405);
+
+    expect(
+      (await request(app).delete(`/api/movements/${id}`).set(auth(a))).status,
+    ).toBe(405);
+
+    const unchanged = await prisma.stockMovement.findUniqueOrThrow({
+      where: { id },
+    });
+
+    expect(unchanged.quantity).toBe(8);
+
+    await expect(
+      prisma.stockMovement.update({
+        where: { id },
+        data: { quantity: 100 },
+      }),
+    ).rejects.toThrow();
+
+    await expect(
+      prisma.stockMovement.delete({
+        where: { id },
+      }),
+    ).rejects.toThrow();
+  });
+
+
+  it('rejects a movement using another organisation product', async () => {
+    const product = await newProduct(b, 'MOVEMENT-CROSS-ORG-1');
+
+    const response = await request(app)
+      .post('/api/movements')
+      .set(auth(a))
+      .send({
+        productId: product,
+        locationId: a.locations['WH-MAIN'],
+        quantity: 5,
+      });
+
+    expect(response.status).toBe(404);
+  });
+
+  it('records corrections without changing the original and rejects duplicate corrections', async () => {
+    const product = await newProduct(a, 'MOVEMENT-CORRECTION-1');
+    const locationId = a.locations['WH-MAIN'];
+
+    const original = await request(app)
+      .post('/api/movements')
+      .set(auth(a))
+      .send({
+        productId: product,
+        locationId,
+        quantity: 20,
+      });
+
+    expect(original.status).toBe(201);
+
+    const correction = await request(app)
+      .post('/api/movements')
+      .set(auth(a))
+      .send({
+        productId: product,
+        locationId,
+        quantity: -20,
+        correctionOfId: original.body.id,
+      });
+
+    expect(correction.status).toBe(201);
+    expect(correction.body.correctionOfId).toBe(original.body.id);
+
+    const unchangedOriginal = await prisma.stockMovement.findUniqueOrThrow({
+      where: { id: original.body.id },
+    });
+
+    expect(unchangedOriginal.quantity).toBe(20);
+
+    const duplicateCorrection = await request(app)
+      .post('/api/movements')
+      .set(auth(a))
+      .send({
+        productId: product,
+        locationId,
+        quantity: -20,
+        correctionOfId: original.body.id,
+      });
+
+    expect(duplicateCorrection.status).toBe(409);
+
+    const balance = await request(app)
+      .get(`/api/movements/stock-on-hand?productId=${product}`)
+      .set(auth(a));
+
+    expect(balance.status).toBe(200);
+    expect(balance.body.items[0].quantityOnHand).toBe(0);
   });
 });

@@ -14,6 +14,7 @@ import transferRoutes from './routes/transfers';
 import countRoutes from './routes/counts';
 import importRoutes from './routes/imports';
 import summaryRoutes from './routes/summary';
+import movementRoutes from './routes/movements';
 
 export function createApp() {
   const app = express();
@@ -40,6 +41,7 @@ export function createApp() {
   app.use('/api/organisation', organisationRoutes);
   app.use('/api/items', itemRoutes);
   app.use('/api/ledger', ledgerRoutes);
+  app.use('/api/movements', movementRoutes);
   app.use('/api/receiving', receivingRoutes);
   app.use('/api/transfers', transferRoutes);
   app.use('/api/counts', countRoutes);
