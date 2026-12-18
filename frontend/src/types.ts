@@ -51,15 +51,20 @@ export type CountSession = {
   createdAt: string;
 };
 export type ImportError = { row: number; identifier?: string; message: string };
+export type ImportRowReport = { row: number; identifier: string; status: 'loaded' | 'corrected' | 'skipped'; message: string };
 export type ImportJob = {
   id: string;
   fileName: string;
   status: 'QUEUED' | 'PROCESSING' | 'DONE' | 'FAILED';
   totalRows: number;
   importedRows: number;
+  correctedRows: number;
+  skippedRows: number;
   errorRows: number;
   errors: ImportError[] | null;
+  report: ImportRowReport[] | null;
   createdAt: string;
+  finishedAt?: string | null;
 };
 export type Summary = {
   byState: { state: UnitState; count: number }[];

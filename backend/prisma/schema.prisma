@@ -218,8 +218,11 @@ model ImportJob {
   status         ImportStatus @default(QUEUED)
   totalRows      Int          @default(0)
   importedRows   Int          @default(0)
+  correctedRows  Int          @default(0)
+  skippedRows    Int          @default(0)
   errorRows      Int          @default(0)
   errors         Json?
+  report         Json?
   csv            String
   createdById    String
   createdAt      DateTime     @default(now())
