@@ -42,13 +42,26 @@ export type CountResult = {
   missing: { identifier: string; state: UnitState }[];
   unexpected: { identifier: string; reason: string; state?: UnitState; recordedLocationId?: string | null }[];
 };
+export type CountRecord = {
+  id: string;
+  itemId: string;
+  siteId: string;
+  countedQuantity: number;
+  systemQuantity: number;
+  difference: number;
+  status: 'PENDING' | 'APPROVED' | 'NO_DIFFERENCE';
+  approvedAt?: string | null;
+};
 export type CountSession = {
   id: string;
   locationId: string;
-  status: 'OPEN' | 'COMPLETED';
+  status: 'OPEN' | 'PENDING_APPROVAL' | 'APPROVED' | 'COMPLETED';
   scanned: string[];
   result: CountResult | null;
   createdAt: string;
+  completedAt?: string | null;
+  approvedAt?: string | null;
+  records?: CountRecord[];
 };
 export type ImportError = { row: number; identifier?: string; message: string };
 export type ImportRowReport = { row: number; identifier: string; status: 'loaded' | 'corrected' | 'skipped'; message: string };

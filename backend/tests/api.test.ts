@@ -134,10 +134,39 @@ describe.skipIf(!run)('StockRoom API', () => {
     await request(app).post(`/api/counts/${session.body.id}/scan`).set(auth(a)).send({ identifiers: [`counta${stamp}`, `NOSUCH${stamp}`] });
     const done = await request(app).post(`/api/counts/${session.body.id}/complete`).set(auth(a));
     expect(done.status).toBe(200);
+    expect(done.body.status).toBe('PENDING_APPROVAL');
     const missing = done.body.result.missing.map((m: { identifier: string }) => m.identifier);
     expect(missing).toContain(`COUNTB${stamp}`);
     expect(missing).not.toContain(`COUNTA${stamp}`);
     expect(done.body.result.unexpected[0].reason).toBe('UNKNOWN');
+
+    // Difference creates pending records, but no adjustment in the ledger yet.
+    const records = await prisma.countRecord.findMany({ where: { countSessionId: session.body.id } });
+    expect(records.length).toBeGreaterThan(0);
+    expect(records.every((r) => r.status === 'PENDING')).toBe(true);
+    expect(await prisma.ledgerEntry.count({ where: { refType: 'COUNT', refId: session.body.id } })).toBe(0);
+
+    // Approval creates the adjustment movement in the ledger.
+    const approved = await request(app).post(`/api/counts/${session.body.id}/approve`).set(auth(a)).send({});
+    expect(approved.status).toBe(200);
+    expect(approved.body.status).toBe('APPROVED');
+    const adjustments = await prisma.ledgerEntry.findMany({ where: { refType: 'COUNT', refId: session.body.id, type: 'COUNT_ADJUSTMENT' } });
+    expect(adjustments.length).toBeGreaterThan(0);
+    expect((await prisma.countRecord.findMany({ where: { countSessionId: session.body.id } })).every((r) => r.status === 'APPROVED')).toBe(true);
+  });
+
+  it('a count with no difference needs no approval and creates no adjustment', async () => {
+    const product = await newProduct(a, 'COUNT-OK');
+    const identifier = `COUNTOK${stamp}`;
+    await receive(a, product, identifier);
+    const session = await request(app).post('/api/counts').set(auth(a)).send({ locationId: a.locations['WH-MAIN'] });
+    expect(session.status).toBe(201);
+    await request(app).post(`/api/counts/${session.body.id}/scan`).set(auth(a)).send({ identifiers: [identifier.toLowerCase()] });
+    const done = await request(app).post(`/api/counts/${session.body.id}/complete`).set(auth(a));
+    expect(done.status).toBe(200);
+    expect(done.body.status).toBe('COMPLETED');
+    expect(await prisma.countRecord.count({ where: { countSessionId: session.body.id } })).toBe(0);
+    expect(await prisma.ledgerEntry.count({ where: { refType: 'COUNT', refId: session.body.id, type: 'COUNT_ADJUSTMENT' } })).toBe(0);
   });
 
   it('ledger rows cannot be changed or deleted, even directly in the database', async () => {

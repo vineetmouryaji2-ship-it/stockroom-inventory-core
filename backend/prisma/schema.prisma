@@ -13,6 +13,7 @@ model Organisation {
   id           String         @id @default(cuid())
   name         String
   createdAt    DateTime       @default(now())
+  countRecords CountRecord[]
   counts       CountSession[]
   imports      ImportJob[]
   itemVariants ItemVariant[]
@@ -143,6 +144,7 @@ model Unit {
 
   ledger        LedgerEntry[]
   transferItems TransferItem[]
+  countRecords  CountRecord[]
   organisation  Organisation @relation(fields: [organisationId], references: [id])
   product       Product      @relation(fields: [productId], references: [id])
   receiving     Receiving?   @relation(fields: [receivingId], references: [id])
@@ -205,10 +207,35 @@ model CountSession {
   createdById    String
   createdAt      DateTime    @default(now())
   completedAt    DateTime?
+  approvedAt     DateTime?
 
   organisation Organisation @relation(fields: [organisationId], references: [id])
+  records      CountRecord[]
 
   @@index([organisationId, createdAt])
+}
+
+model CountRecord {
+  id              String            @id @default(cuid())
+  organisationId  String
+  countSessionId  String
+  itemId          String
+  siteId          String
+  identifier      String?
+  countedQuantity Int
+  systemQuantity  Int
+  difference      Int
+  status          CountRecordStatus @default(PENDING)
+  createdAt       DateTime          @default(now())
+  approvedAt      DateTime?
+
+  organisation Organisation @relation(fields: [organisationId], references: [id])
+  countSession CountSession @relation(fields: [countSessionId], references: [id], onDelete: Cascade)
+  unit         Unit?        @relation(fields: [unitId], references: [id])
+  unitId       String?
+
+  @@index([organisationId])
+  @@index([countSessionId])
 }
 
 model ImportJob {
@@ -294,7 +321,15 @@ enum TransferStatus {
 
 enum CountStatus {
   OPEN
+  PENDING_APPROVAL
+  APPROVED
   COMPLETED
+}
+
+enum CountRecordStatus {
+  PENDING
+  APPROVED
+  NO_DIFFERENCE
 }
 
 enum ImportStatus {
@@ -313,4 +348,5 @@ enum LedgerType {
   FAULT_REPORTED
   SOLD
   COUNT_MISSING
+  COUNT_ADJUSTMENT
 }
