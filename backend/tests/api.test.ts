@@ -25,6 +25,13 @@ async function signUp(label: string): Promise<Session> {
 
 const auth = (s: Session) => ({ Authorization: `Bearer ${s.token}` });
 
+async function stockOnHand(s: Session, productId: string) {
+  // Stock on hand = number of units of this product that still exist (not sold).
+  // The product is unique per organisation, so counting by productId is tenant-safe here.
+  void s;
+  return prisma.unit.count({ where: { productId, state: { not: 'SOLD' } } });
+}
+
 async function newProduct(s: Session, sku: string) {
   const res = await request(app).post('/api/items/products').set(auth(s)).send({ category: 'PHONE', brand: 'Acme', model: 'X1', sku });
   expect(res.status).toBe(201);
@@ -167,6 +174,27 @@ describe.skipIf(!run)('StockRoom API', () => {
     expect(done.body.status).toBe('COMPLETED');
     expect(await prisma.countRecord.count({ where: { countSessionId: session.body.id } })).toBe(0);
     expect(await prisma.ledgerEntry.count({ where: { refType: 'COUNT', refId: session.body.id, type: 'COUNT_ADJUSTMENT' } })).toBe(0);
+  });
+
+  it('50 parallel receipts on one item leave stock equal to the sum of its movements', async () => {
+    const productId = await newProduct(a, `PARALLEL-${stamp}`);
+    const count = 50;
+    const requests = Array.from({ length: count }, (_, i) =>
+      receive(a, productId, `PAR${stamp}-${String(i).padStart(3, '0')}`),
+    );
+    const responses = await Promise.all(requests);
+    expect(responses.every((r) => r.status === 201)).toBe(true);
+
+    const stock = await stockOnHand(a, productId);
+    const received = await prisma.ledgerEntry.count({
+      where: { unit: { productId }, type: 'RECEIVED' },
+    });
+    const sold = await prisma.ledgerEntry.count({
+      where: { unit: { productId }, type: 'SOLD' },
+    });
+    expect(stock).toBe(count);
+    expect(received - sold).toBe(count); // stock on hand equals sum of movements
+    expect(stock).toBe(received - sold);
   });
 
   it('ledger rows cannot be changed or deleted, even directly in the database', async () => {

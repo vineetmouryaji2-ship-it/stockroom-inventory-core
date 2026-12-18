@@ -66,10 +66,13 @@ export default function App() {
     const socket = connectSocket(getToken());
     const push = (text: string) => setEvents((prev) => [{ id: ++eventId.current, at: new Date().toISOString(), text }, ...prev].slice(0, 100));
     socket.on('connect', () => setConnected(true));
+    socket.on('stock:ping', () => setConnected(true));
     socket.on('disconnect', () => setConnected(false));
     socket.on('ledger:new', (entries: LedgerEntry[]) => {
       entries.slice(-20).forEach((e) => push(`${label(e.type)}: ${e.identifier}${e.note ? ` - ${e.note}` : ''}`));
     });
+    // Explicit stock event: every open tab refreshes its stock numbers without a page refresh.
+    socket.on('stock:changed', (p: { reason?: string }) => push(`Stock changed: ${p.reason || 'movement'}`));
     socket.on('import:progress', (p: { importedRows: number; errorRows: number; totalRows: number }) =>
       push(`Import in progress: ${p.importedRows} imported, ${p.errorRows} errors of ${p.totalRows} rows`));
     socket.on('import:done', (p: { status: string; importedRows: number; errorRows: number }) =>

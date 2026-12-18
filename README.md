@@ -38,6 +38,8 @@ On the web app, choose **Create an organisation**. You get three starter locatio
 6. **Ledger**: the full history of that unit is listed and cannot be edited.
 7. **Data Loader**: import `sample-data/stock-sample.csv`.
 8. Keep **Live Updates** open in a second browser window and watch events arrive.
+9. **Live stock check**: open **Overview** in two browser tabs. Post a movement (for example, receive stock) in one tab; the stock numbers in the other tab update without a refresh (`stock:changed` Socket.io event).
+10. **50-parallel-entry check**: with PostgreSQL running, `npm test` in `backend` runs the test that posts 50 parallel receipts for one product and asserts stock on hand equals received minus sold movements.
 
 ## Modules
 

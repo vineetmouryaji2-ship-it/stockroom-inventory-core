@@ -1,5 +1,5 @@
 import type { LedgerEntry, LedgerType, Prisma, UnitState } from '@prisma/client';
-import { emitToOrg } from './realtime';
+import { emitStockChanged, emitToOrg } from './realtime';
 
 export type LedgerInput = {
   organisationId: string;
@@ -22,5 +22,7 @@ export function writeLedger(tx: Prisma.TransactionClient, entry: LedgerInput): P
 }
 
 export function publishLedger(organisationId: string, entries: LedgerEntry[]) {
-  if (entries.length) emitToOrg(organisationId, 'ledger:new', entries.slice(-100));
+  if (!entries.length) return;
+  emitToOrg(organisationId, 'ledger:new', entries.slice(-100));
+  emitStockChanged(organisationId, entries[entries.length - 1].type);
 }
