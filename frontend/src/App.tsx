@@ -11,6 +11,25 @@ interface InventoryItem {
   location: string;
 }
 
+type TransferStatus = "DRAFT" | "DISPATCHED" | "RECEIVED";
+
+interface Transfer {
+  id: number;
+  itemName: string;
+  quantity: number;
+  sourceWarehouse: string;
+  destination: string;
+  status: TransferStatus;
+  createdAt?: string;
+}
+
+interface TransferResponse {
+  status: string;
+  totalTransfers: number;
+  stockInTransit: number;
+  transfers: Transfer[];
+}
+
 function App() {
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
@@ -19,6 +38,29 @@ function App() {
   const [error, setError] = useState("");
   const [loggedIn, setLoggedIn] = useState(false);
   const [inventory, setInventory] = useState<InventoryItem[]>([]);
+
+  const [transfers, setTransfers] = useState<Transfer[]>([]);
+  const [stockInTransit, setStockInTransit] = useState(0);
+  const [transferLoading, setTransferLoading] = useState(false);
+  const [transferError, setTransferError] = useState("");
+  const [transferSuccess, setTransferSuccess] = useState("");
+
+  const [itemName, setItemName] = useState("");
+  const [transferQuantity, setTransferQuantity] = useState("1");
+  const [sourceWarehouse, setSourceWarehouse] = useState("");
+  const [destination, setDestination] = useState("");
+
+  const loadTransfers = async () => {
+    const response = await fetch(`${API_URL}/transfers`);
+    const data: TransferResponse = await response.json();
+
+    if (!response.ok || data.status !== "OK") {
+      throw new Error("Could not load transfers.");
+    }
+
+    setTransfers(data.transfers || []);
+    setStockInTransit(Number(data.stockInTransit || 0));
+  };
 
   const handleLogin = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -54,6 +96,13 @@ function App() {
       }
 
       setInventory(inventoryData.inventory || []);
+
+      try {
+        await loadTransfers();
+      } catch {
+        setTransferError("Could not load transfers. Please refresh the list.");
+      }
+
       setLoggedIn(true);
     } catch {
       setError("Unable to connect to the server. Please try again.");
@@ -62,12 +111,112 @@ function App() {
     }
   };
 
+  const handleCreateTransfer = async (
+    e: React.FormEvent<HTMLFormElement>
+  ) => {
+    e.preventDefault();
+    setTransferError("");
+    setTransferSuccess("");
+
+    if (!itemName.trim() || !sourceWarehouse.trim() || !destination.trim()) {
+      setTransferError("Please complete all transfer fields.");
+      return;
+    }
+
+    if (sourceWarehouse.trim().toLowerCase() === destination.trim().toLowerCase()) {
+      setTransferError("Source and destination warehouses must be different.");
+      return;
+    }
+
+    const quantity = Number(transferQuantity);
+
+    if (!Number.isInteger(quantity) || quantity <= 0) {
+      setTransferError("Enter a valid positive whole-number quantity.");
+      return;
+    }
+
+    setTransferLoading(true);
+
+    try {
+      const response = await fetch(`${API_URL}/transfers`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          itemName: itemName.trim(),
+          quantity,
+          sourceWarehouse: sourceWarehouse.trim(),
+          destination: destination.trim(),
+        }),
+      });
+
+      const data = await response.json();
+
+      if (!response.ok) {
+        throw new Error(data.message || "Could not create transfer.");
+      }
+
+      await loadTransfers();
+
+      setItemName("");
+      setTransferQuantity("1");
+      setSourceWarehouse("");
+      setDestination("");
+      setTransferSuccess("Transfer created successfully as Draft.");
+    } catch (err) {
+      setTransferError(
+        err instanceof Error ? err.message : "Something went wrong."
+      );
+    } finally {
+      setTransferLoading(false);
+    }
+  };
+
+  const handleTransferAction = async (
+    transferId: number,
+    action: "dispatch" | "receive"
+  ) => {
+    setTransferError("");
+    setTransferSuccess("");
+    setTransferLoading(true);
+
+    try {
+      const response = await fetch(
+        `${API_URL}/transfers/${transferId}/${action}`,
+        { method: "PATCH" }
+      );
+
+      const data = await response.json();
+
+      if (!response.ok) {
+        throw new Error(data.message || `Could not ${action} transfer.`);
+      }
+
+      await loadTransfers();
+
+      setTransferSuccess(
+        action === "dispatch"
+          ? `Transfer #${transferId} dispatched successfully.`
+          : `Transfer #${transferId} received successfully.`
+      );
+    } catch (err) {
+      setTransferError(
+        err instanceof Error ? err.message : "Something went wrong."
+      );
+    } finally {
+      setTransferLoading(false);
+    }
+  };
+
   const handleLogout = () => {
     setLoggedIn(false);
     setUsername("");
     setPassword("");
     setInventory([]);
+    setTransfers([]);
+    setStockInTransit(0);
     setError("");
+    setTransferError("");
+    setTransferSuccess("");
   };
 
   const totalQuantity = inventory.reduce(
@@ -112,6 +261,11 @@ function App() {
               <h2>{totalQuantity}</h2>
               <small>Units across warehouses</small>
             </div>
+            <div className="stat-card">
+              <span>Stock in Transit</span>
+              <h2>{stockInTransit}</h2>
+              <small>Units currently dispatched</small>
+            </div>
           </div>
 
           <section className="inventory-card">
@@ -154,6 +308,217 @@ function App() {
                   )}
                 </tbody>
               </table>
+            </div>
+          </section>
+
+          <section className="inventory-card transfers-section">
+            <div className="table-heading">
+              <div>
+                <span className="eyebrow">WAREHOUSE OPERATIONS</span>
+                <h2>Stock Transfers</h2>
+                <p>Move stock between warehouses and track every movement.</p>
+              </div>
+              <button
+                type="button"
+                className="refresh-button"
+                disabled={transferLoading}
+                onClick={async () => {
+                  setTransferError("");
+                  setTransferSuccess("");
+                  setTransferLoading(true);
+                  try {
+                    await loadTransfers();
+                  } catch {
+                    setTransferError("Could not refresh transfers.");
+                  } finally {
+                    setTransferLoading(false);
+                  }
+                }}
+              >
+                ↻ Refresh
+              </button>
+            </div>
+
+            <div className="transfer-summary">
+              <div>
+                <span>Stock in Transit</span>
+                <strong>{stockInTransit}</strong>
+                <small>Units dispatched, awaiting receipt</small>
+              </div>
+              <div>
+                <span>Total Transfers</span>
+                <strong>{transfers.length}</strong>
+                <small>All transfer records</small>
+              </div>
+              <div>
+                <span>Awaiting Dispatch</span>
+                <strong>
+                  {transfers.filter((t) => t.status === "DRAFT").length}
+                </strong>
+                <small>Draft transfers</small>
+              </div>
+            </div>
+
+            <div className="transfer-form-area">
+              <h3>Create New Transfer</h3>
+              <p>Enter the product and warehouse details below.</p>
+
+              <form className="transfer-form" onSubmit={handleCreateTransfer}>
+                <div className="transfer-field">
+                  <label htmlFor="transfer-item">Product name</label>
+                  <input
+                    id="transfer-item"
+                    value={itemName}
+                    onChange={(e) => setItemName(e.target.value)}
+                    placeholder="e.g. Samsung Galaxy"
+                    required
+                  />
+                </div>
+
+                <div className="transfer-field">
+                  <label htmlFor="transfer-quantity">Quantity</label>
+                  <input
+                    id="transfer-quantity"
+                    type="number"
+                    min="1"
+                    step="1"
+                    value={transferQuantity}
+                    onChange={(e) => setTransferQuantity(e.target.value)}
+                    required
+                  />
+                </div>
+
+                <div className="transfer-field">
+                  <label htmlFor="source-warehouse">From warehouse</label>
+                  <input
+                    id="source-warehouse"
+                    value={sourceWarehouse}
+                    onChange={(e) => setSourceWarehouse(e.target.value)}
+                    placeholder="e.g. Warehouse A"
+                    required
+                  />
+                </div>
+
+                <div className="transfer-field">
+                  <label htmlFor="destination-warehouse">To warehouse</label>
+                  <input
+                    id="destination-warehouse"
+                    value={destination}
+                    onChange={(e) => setDestination(e.target.value)}
+                    placeholder="e.g. Warehouse B"
+                    required
+                  />
+                </div>
+
+                <button
+                  className="transfer-create-button"
+                  type="submit"
+                  disabled={transferLoading}
+                >
+                  {transferLoading ? "Please wait..." : "+ Create Transfer"}
+                </button>
+              </form>
+            </div>
+
+            {transferError && (
+              <div className="transfer-message transfer-error">
+                {transferError}
+              </div>
+            )}
+
+            {transferSuccess && (
+              <div className="transfer-message transfer-success">
+                {transferSuccess}
+              </div>
+            )}
+
+            <div className="transfer-history">
+              <div className="table-heading">
+                <div>
+                  <h3>Transfer History</h3>
+                  <p>Monitor dispatch and receipt status.</p>
+                </div>
+                <span className="item-count">
+                  {transfers.length} transfers
+                </span>
+              </div>
+
+              <div className="table-wrapper">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>TRANSFER ID</th>
+                      <th>PRODUCT</th>
+                      <th>QUANTITY</th>
+                      <th>FROM</th>
+                      <th>TO</th>
+                      <th>STATUS</th>
+                      <th>ACTION</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {transfers.length > 0 ? (
+                      transfers.map((transfer) => (
+                        <tr key={transfer.id}>
+                          <td>#{transfer.id}</td>
+                          <td className="product-name">{transfer.itemName}</td>
+                          <td>
+                            <span className="quantity-pill">
+                              {transfer.quantity}
+                            </span>
+                          </td>
+                          <td>{transfer.sourceWarehouse}</td>
+                          <td>{transfer.destination}</td>
+                          <td>
+                            <span
+                              className={`transfer-status status-${transfer.status.toLowerCase()}`}
+                            >
+                              {transfer.status}
+                            </span>
+                          </td>
+                          <td>
+                            {transfer.status === "DRAFT" && (
+                              <button
+                                className="transfer-action-button dispatch-button"
+                                disabled={transferLoading}
+                                onClick={() =>
+                                  handleTransferAction(transfer.id, "dispatch")
+                                }
+                              >
+                                Dispatch
+                              </button>
+                            )}
+
+                            {transfer.status === "DISPATCHED" && (
+                              <button
+                                className="transfer-action-button receive-button"
+                                disabled={transferLoading}
+                                onClick={() =>
+                                  handleTransferAction(transfer.id, "receive")
+                                }
+                              >
+                                Receive
+                              </button>
+                            )}
+
+                            {transfer.status === "RECEIVED" && (
+                              <span className="completed-label">
+                                ✓ Completed
+                              </span>
+                            )}
+                          </td>
+                        </tr>
+                      ))
+                    ) : (
+                      <tr>
+                        <td colSpan={7} className="empty-state">
+                          No transfers yet. Create your first transfer above.
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
             </div>
           </section>
         </main>
@@ -239,6 +604,7 @@ function App() {
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
                 autoComplete="username"
+                required
               />
             </div>
 
@@ -254,6 +620,7 @@ function App() {
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 autoComplete="current-password"
+                required
               />
               <button
                 type="button"
@@ -288,5 +655,6 @@ function App() {
 }
 
 export default App;
+
 
 
