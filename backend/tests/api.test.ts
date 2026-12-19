@@ -168,7 +168,13 @@ describe.skipIf(!run)('StockRoom API', () => {
     await receive(a, product, identifier);
     const session = await request(app).post('/api/counts').set(auth(a)).send({ locationId: a.locations['WH-MAIN'] });
     expect(session.status).toBe(201);
-    await request(app).post(`/api/counts/${session.body.id}/scan`).set(auth(a)).send({ identifiers: [identifier.toLowerCase()] });
+    const unitsAtLocation = await prisma.unit.findMany({
+      where: { locationId: a.locations['WH-MAIN'] },
+      select: { identifier: true },
+    });
+    await request(app).post(`/api/counts/${session.body.id}/scan`).set(auth(a)).send({
+      identifiers: unitsAtLocation.map((unit) => unit.identifier),
+    });
     const done = await request(app).post(`/api/counts/${session.body.id}/complete`).set(auth(a));
     expect(done.status).toBe(200);
     expect(done.body.status).toBe('COMPLETED');
