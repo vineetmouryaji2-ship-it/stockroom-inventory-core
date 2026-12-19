@@ -10,6 +10,7 @@ import organisationRoutes from './routes/organisation';
 import itemRoutes from './routes/items';
 import ledgerRoutes from './routes/ledger';
 import receivingRoutes from './routes/receiving';
+import purchaseOrderRoutes from './routes/purchase-orders';
 import transferRoutes from './routes/transfers';
 import countRoutes from './routes/counts';
 import importRoutes from './routes/imports';
@@ -41,6 +42,7 @@ export function createApp() {
   app.use('/api/items', itemRoutes);
   app.use('/api/ledger', ledgerRoutes);
   app.use('/api/receiving', receivingRoutes);
+  app.use('/api/purchase-orders', purchaseOrderRoutes);
   app.use('/api/transfers', transferRoutes);
   app.use('/api/counts', countRoutes);
   app.use('/api/imports', importRoutes);

@@ -87,3 +87,18 @@ export type Summary = {
 export type LiveEvent = { id: number; at: string; text: string };
 export type Org = { id: string; name: string };
 export type OrgUser = { id: string; name: string; email: string; role: Role; active: boolean; createdAt: string };
+
+export type PurchaseOrderItem = {
+  id: string;
+  productId: string;
+  orderedQuantity: number;
+  receivedQuantity: number;
+  product: Product;
+};
+export type PurchaseOrder = {
+  id: string;
+  reference: string;
+  supplier: string;
+  status: 'OPEN' | 'PARTIALLY_RECEIVED' | 'RECEIVED' | 'CANCELLED';
+  items: PurchaseOrderItem[];
+};

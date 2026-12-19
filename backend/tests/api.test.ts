@@ -202,4 +202,115 @@ describe.skipIf(!run)('StockRoom API', () => {
     await expect(prisma.ledgerEntry.update({ where: { id: entry.id }, data: { note: 'tampered' } })).rejects.toThrow();
     await expect(prisma.ledgerEntry.delete({ where: { id: entry.id } })).rejects.toThrow();
   });
+
+  it('item variant codes are unique within an organisation but allowed across organisations', async () => {
+    const code = `VAR-${stamp}`;
+    const productA = await newProduct(a, `VAR-SKU-A-${stamp}`);
+    const productB = await newProduct(b, `VAR-SKU-B-${stamp}`);
+
+    await prisma.itemVariant.create({
+      data: {
+        organisationId: (await prisma.organisation.findFirstOrThrow({
+          where: { users: { some: { email: `a-${stamp}@example.com` } } }
+        })).id,
+        productId: productA,
+        name: 'Variant A',
+        code
+      }
+    });
+
+    await expect(
+      prisma.itemVariant.create({
+        data: {
+          organisationId: (await prisma.organisation.findFirstOrThrow({
+            where: { users: { some: { email: `a-${stamp}@example.com` } } }
+          })).id,
+          productId: productA,
+          name: 'Duplicate Variant',
+          code
+        }
+      })
+    ).rejects.toThrow();
+
+    await prisma.itemVariant.create({
+      data: {
+        organisationId: (await prisma.organisation.findFirstOrThrow({
+          where: { users: { some: { email: `b-${stamp}@example.com` } } }
+        })).id,
+        productId: productB,
+        name: 'Variant B',
+        code
+      }
+    });
+  });
+  it('supports partial purchase order receiving and updates the remaining quantity', async () => {
+    const product = await newProduct(a, `PO-PARTIAL-${stamp}`);
+    const po = await request(app).post('/api/purchase-orders').set(auth(a)).send({
+      reference: `PO-PARTIAL-${stamp}`,
+      supplier: 'Acme',
+      items: [{ productId: product, orderedQuantity: 5 }]
+    });
+
+    expect(po.status).toBe(201);
+
+    const first = await request(app).post('/api/receiving').set(auth(a)).send({
+      purchaseOrderId: po.body.id,
+      locationId: a.locations['WH-MAIN'],
+      reference: `PO-PARTIAL-DN1-${stamp}`,
+      supplier: 'Acme',
+      items: [1, 2, 3].map(n => ({ productId: product, identifier: `POPART${stamp}${n}` }))
+    });
+
+    expect(first.status).toBe(201);
+
+    let list = await request(app).get('/api/purchase-orders').set(auth(a));
+    let saved = list.body.find((item: { id: string }) => item.id === po.body.id);
+
+    expect(saved.status).toBe('PARTIALLY_RECEIVED');
+    expect(saved.items[0].receivedQuantity).toBe(3);
+    expect(saved.items[0].orderedQuantity - saved.items[0].receivedQuantity).toBe(2);
+
+    const second = await request(app).post('/api/receiving').set(auth(a)).send({
+      purchaseOrderId: po.body.id,
+      locationId: a.locations['WH-MAIN'],
+      reference: `PO-PARTIAL-DN2-${stamp}`,
+      supplier: 'Acme',
+      items: [4, 5].map(n => ({ productId: product, identifier: `POPART${stamp}${n}` }))
+    });
+
+    expect(second.status).toBe(201);
+
+    list = await request(app).get('/api/purchase-orders').set(auth(a));
+    saved = list.body.find((item: { id: string }) => item.id === po.body.id);
+
+    expect(saved.status).toBe('RECEIVED');
+    expect(saved.items[0].receivedQuantity).toBe(5);
+  });
+
+  it('rejects purchase order over-receiving and saves no receipt', async () => {
+    const product = await newProduct(a, `PO-OVER-${stamp}`);
+    const po = await request(app).post('/api/purchase-orders').set(auth(a)).send({
+      reference: `PO-OVER-${stamp}`,
+      supplier: 'Acme',
+      items: [{ productId: product, orderedQuantity: 5 }]
+    });
+
+    expect(po.status).toBe(201);
+
+    const overReceipt = await request(app).post('/api/receiving').set(auth(a)).send({
+      purchaseOrderId: po.body.id,
+      locationId: a.locations['WH-MAIN'],
+      reference: `PO-OVER-DN-${stamp}`,
+      supplier: 'Acme',
+      items: [1, 2, 3, 4, 5, 6].map(n => ({ productId: product, identifier: `POOVER${stamp}${n}` }))
+    });
+
+    expect(overReceipt.status).toBe(422);
+
+    const list = await request(app).get('/api/purchase-orders').set(auth(a));
+    const saved = list.body.find((item: { id: string }) => item.id === po.body.id);
+
+    expect(saved.status).toBe('OPEN');
+    expect(saved.items[0].receivedQuantity).toBe(0);
+  });
 });
