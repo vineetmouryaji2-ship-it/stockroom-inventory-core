@@ -1,3 +1,4 @@
+
 generator client {
   provider      = "prisma-client-js"
   binaryTargets = ["native", "debian-openssl-3.0.x"]
@@ -6,6 +7,331 @@ generator client {
 datasource db {
   provider = "postgresql"
   url      = env("DATABASE_URL")
+}
+
+model Organisation {
+  id           String         @id @default(cuid())
+  name         String
+  createdAt    DateTime       @default(now())
+  countRecords CountRecord[]
+  counts       CountSession[]
+  imports      ImportJob[]
+  itemVariants ItemVariant[]
+  ledger       LedgerEntry[]
+  locations    Location[]
+  products     Product[]
+
+  purchaseOrders PurchaseOrder[]
+  receivings   Receiving[]
+  sites        Site[]
+  staffRoles   StaffRole[]
+  transfers    Transfer[]
+  units        Unit[]
+  users        User[]
+  stockMovements StockMovement[]
+}
+
+model User {
+  id             String       @id @default(cuid())
+  organisationId String
+  name           String
+  email          String       @unique
+  passwordHash   String
+  role           Role         @default(STAFF)
+  active         Boolean      @default(true)
+  createdAt      DateTime     @default(now())
+  staffRoleId    String?
+
+  organisation Organisation @relation(fields: [organisationId], references: [id])
+  staffRole    StaffRole?   @relation(fields: [staffRoleId], references: [id])
+stockMovements StockMovement[] @relation("StockMovementActor")
+  @@index([organisationId])
+  @@index([staffRoleId])
+  @@unique([organisationId, id])
+}
+
+model Site {
+  id             String       @id @default(cuid())
+  organisationId String
+  name           String
+  code           String
+  address        String       @default("")
+  active         Boolean      @default(true)
+  createdAt      DateTime     @default(now())
+
+  locations    Location[]
+  organisation Organisation @relation(fields: [organisationId], references: [id])
+
+  @@unique([organisationId, code])
+  @@index([organisationId])
+}
+
+model StaffRole {
+  id             String       @id @default(cuid())
+  organisationId String
+  name           String
+  code           String
+  description    String       @default("")
+  active         Boolean      @default(true)
+  createdAt      DateTime     @default(now())
+
+  organisation Organisation @relation(fields: [organisationId], references: [id])
+  users        User[]
+
+  @@unique([organisationId, code])
+  @@index([organisationId])
+}
+
+model Location {
+  id             String       @id @default(cuid())
+  organisationId String
+  name           String
+  code           String
+  type           LocationType
+  active         Boolean      @default(true)
+  createdAt      DateTime     @default(now())
+  siteId         String?
+
+  organisation Organisation @relation(fields: [organisationId], references: [id])
+  site         Site?        @relation(fields: [siteId], references: [id])
+
+  @@unique([organisationId, code])
+  @@index([siteId])
+  @@unique([organisationId, id])
+  stockMovements StockMovement[]
+}
+
+model Product {
+  id             String   @id @default(cuid())
+  organisationId String
+  category       Category
+  brand          String
+  model          String
+  sku            String
+  createdAt      DateTime @default(now())
+
+  variants     ItemVariant[]
+
+  purchaseOrderItems PurchaseOrderItem[]
+  organisation Organisation  @relation(fields: [organisationId], references: [id])
+  units        Unit[]
+
+  @@unique([organisationId, sku])
+  @@unique([organisationId, id])
+  stockMovements StockMovement[]
+}
+
+model ItemVariant {
+  id             String   @id @default(cuid())
+  organisationId String
+  productId      String
+  name           String
+  code           String
+  attributes     Json?
+  active         Boolean  @default(true)
+  createdAt      DateTime @default(now())
+
+  organisation Organisation @relation(fields: [organisationId], references: [id])
+  product      Product      @relation(fields: [productId], references: [id])
+
+  @@unique([organisationId, code])
+  @@index([organisationId])
+  @@index([productId])
+}
+
+model Unit {
+  id             String    @id @default(cuid())
+  organisationId String
+  productId      String
+  identifier     String
+  kind           UnitKind  @default(NEW)
+  state          UnitState @default(IN_STOCK)
+  locationId     String?
+  receivingId    String?
+  soldAt         DateTime?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  ledger        LedgerEntry[]
+  transferItems TransferItem[]
+  countRecords  CountRecord[]
+  organisation  Organisation @relation(fields: [organisationId], references: [id])
+  product       Product      @relation(fields: [productId], references: [id])
+  receiving     Receiving?   @relation(fields: [receivingId], references: [id])
+
+  @@unique([organisationId, identifier])
+  @@index([organisationId, state])
+  @@index([organisationId, locationId])
+}
+
+model Receiving {
+  id             String   @id @default(cuid())
+  organisationId String
+  locationId     String
+  reference      String
+  supplier       String   @default("")
+
+  purchaseOrderId String?
+  createdById    String
+  createdAt      DateTime @default(now())
+
+  organisation Organisation @relation(fields: [organisationId], references: [id])
+  units        Unit[]
+
+
+  purchaseOrder PurchaseOrder? @relation(fields: [purchaseOrderId], references: [id])
+  @@index([organisationId, createdAt])
+}
+
+enum PurchaseOrderStatus {
+  OPEN
+  PARTIALLY_RECEIVED
+  RECEIVED
+  CANCELLED
+}
+
+model PurchaseOrder {
+  id             String              @id @default(cuid())
+  organisationId String
+  reference      String
+  supplier       String              @default("")
+  status         PurchaseOrderStatus @default(OPEN)
+  createdById    String
+  createdAt      DateTime            @default(now())
+  updatedAt      DateTime            @updatedAt
+
+  organisation Organisation        @relation(fields: [organisationId], references: [id])
+  items        PurchaseOrderItem[]
+  receivings   Receiving[]
+
+  @@unique([organisationId, reference])
+  @@index([organisationId, createdAt])
+}
+
+model PurchaseOrderItem {
+  id               String @id @default(cuid())
+  purchaseOrderId  String
+  productId        String
+  orderedQuantity  Int
+  receivedQuantity Int    @default(0)
+
+  purchaseOrder PurchaseOrder @relation(fields: [purchaseOrderId], references: [id], onDelete: Cascade)
+  product       Product       @relation(fields: [productId], references: [id])
+
+  @@unique([purchaseOrderId, productId])
+}
+model Transfer {
+  id             String         @id @default(cuid())
+  organisationId String
+  fromLocationId String
+  toLocationId   String
+  status         TransferStatus @default(DISPATCHED)
+  createdById    String
+  createdAt      DateTime       @default(now())
+  receivedAt     DateTime?
+
+  organisation Organisation   @relation(fields: [organisationId], references: [id])
+  items        TransferItem[]
+
+  @@index([organisationId, createdAt])
+}
+
+model TransferItem {
+  id         String    @id @default(cuid())
+  transferId String
+  unitId     String
+  fromState  UnitState
+
+  transfer Transfer @relation(fields: [transferId], references: [id], onDelete: Cascade)
+  unit     Unit     @relation(fields: [unitId], references: [id])
+
+  @@unique([transferId, unitId])
+}
+
+model CountSession {
+  id             String      @id @default(cuid())
+  organisationId String
+  locationId     String
+  status         CountStatus @default(OPEN)
+  scanned        String[]
+  result         Json?
+  createdById    String
+  createdAt      DateTime    @default(now())
+  completedAt    DateTime?
+  approvedAt     DateTime?
+
+  organisation Organisation @relation(fields: [organisationId], references: [id])
+  records      CountRecord[]
+
+  @@index([organisationId, createdAt])
+}
+
+model CountRecord {
+  id              String            @id @default(cuid())
+  organisationId  String
+  countSessionId  String
+  itemId          String
+  siteId          String
+  identifier      String?
+  countedQuantity Int
+  systemQuantity  Int
+  difference      Int
+  status          CountRecordStatus @default(PENDING)
+  createdAt       DateTime          @default(now())
+  approvedAt      DateTime?
+
+  organisation Organisation @relation(fields: [organisationId], references: [id])
+  countSession CountSession @relation(fields: [countSessionId], references: [id], onDelete: Cascade)
+  unit         Unit?        @relation(fields: [unitId], references: [id])
+  unitId       String?
+
+  @@index([organisationId])
+  @@index([countSessionId])
+}
+
+model ImportJob {
+  id             String       @id @default(cuid())
+  organisationId String
+  fileName       String
+  status         ImportStatus @default(QUEUED)
+  totalRows      Int          @default(0)
+  importedRows   Int          @default(0)
+  correctedRows  Int          @default(0)
+  skippedRows    Int          @default(0)
+  errorRows      Int          @default(0)
+  errors         Json?
+  report         Json?
+  csv            String
+  createdById    String
+  createdAt      DateTime     @default(now())
+  finishedAt     DateTime?
+
+  organisation Organisation @relation(fields: [organisationId], references: [id])
+
+  @@index([organisationId, createdAt])
+}
+
+model LedgerEntry {
+  id             String     @id @default(cuid())
+  organisationId String
+  unitId         String
+  identifier     String
+  type           LedgerType
+  fromLocationId String?
+  toLocationId   String?
+  fromState      UnitState?
+  toState        UnitState?
+  refType        String?
+  refId          String?
+  note           String     @default("")
+  actorId        String?
+  createdAt      DateTime   @default(now())
+
+  organisation Organisation @relation(fields: [organisationId], references: [id])
+  unit         Unit         @relation(fields: [unitId], references: [id])
+
+  @@index([organisationId, createdAt])
+  @@index([unitId])
 }
 
 enum Role {
@@ -46,7 +372,15 @@ enum TransferStatus {
 
 enum CountStatus {
   OPEN
+  PENDING_APPROVAL
+  APPROVED
   COMPLETED
+}
+
+enum CountRecordStatus {
+  PENDING
+  APPROVED
+  NO_DIFFERENCE
 }
 
 enum ImportStatus {
@@ -65,189 +399,9 @@ enum LedgerType {
   FAULT_REPORTED
   SOLD
   COUNT_MISSING
+  COUNT_ADJUSTMENT
 }
 
-model Organisation {
-  id             String          @id @default(cuid())
-  name           String
-  createdAt      DateTime        @default(now())
-  users          User[]
-  locations      Location[]
-  products       Product[]
-  units          Unit[]
-  ledger         LedgerEntry[]
-  receivings     Receiving[]
-  transfers      Transfer[]
-  counts         CountSession[]
-  imports        ImportJob[]
-  stockMovements StockMovement[]
-}
-
-model User {
-  id             String          @id @default(cuid())
-  organisationId String
-  organisation   Organisation    @relation(fields: [organisationId], references: [id])
-  name           String
-  email          String          @unique
-  passwordHash   String
-  role           Role            @default(STAFF)
-  active         Boolean         @default(true)
-  createdAt      DateTime        @default(now())
-  stockMovements StockMovement[] @relation("StockMovementActor")
-
-  @@unique([organisationId, id])
-}
-
-model Location {
-  id             String          @id @default(cuid())
-  organisationId String
-  organisation   Organisation    @relation(fields: [organisationId], references: [id])
-  name           String
-  code           String
-  type           LocationType
-  active         Boolean         @default(true)
-  createdAt      DateTime        @default(now())
-  stockMovements StockMovement[]
-
-  @@unique([organisationId, code])
-  @@unique([organisationId, id])
-}
-
-model Product {
-  id             String          @id @default(cuid())
-  organisationId String
-  organisation   Organisation    @relation(fields: [organisationId], references: [id])
-  category       Category
-  brand          String
-  model          String
-  sku            String
-  createdAt      DateTime        @default(now())
-  units          Unit[]
-  stockMovements StockMovement[]
-
-  @@unique([organisationId, sku])
-  @@unique([organisationId, id])
-}
-
-model Unit {
-  id             String         @id @default(cuid())
-  organisationId String
-  organisation   Organisation   @relation(fields: [organisationId], references: [id])
-  productId      String
-  product        Product        @relation(fields: [productId], references: [id])
-  identifier     String
-  kind           UnitKind       @default(NEW)
-  state          UnitState      @default(IN_STOCK)
-  locationId     String?
-  receivingId    String?
-  receiving      Receiving?     @relation(fields: [receivingId], references: [id])
-  soldAt         DateTime?
-  createdAt      DateTime       @default(now())
-  updatedAt      DateTime       @updatedAt
-  ledger         LedgerEntry[]
-  transferItems  TransferItem[]
-
-  @@unique([organisationId, identifier])
-  @@index([organisationId, state])
-  @@index([organisationId, locationId])
-}
-
-model Receiving {
-  id             String       @id @default(cuid())
-  organisationId String
-  organisation   Organisation @relation(fields: [organisationId], references: [id])
-  locationId     String
-  reference      String
-  supplier       String       @default("")
-  createdById    String
-  createdAt      DateTime     @default(now())
-  units          Unit[]
-
-  @@index([organisationId, createdAt])
-}
-
-model Transfer {
-  id             String         @id @default(cuid())
-  organisationId String
-  organisation   Organisation   @relation(fields: [organisationId], references: [id])
-  fromLocationId String
-  toLocationId   String
-  status         TransferStatus @default(DISPATCHED)
-  createdById    String
-  createdAt      DateTime       @default(now())
-  receivedAt     DateTime?
-  items          TransferItem[]
-
-  @@index([organisationId, createdAt])
-}
-
-model TransferItem {
-  id         String    @id @default(cuid())
-  transferId String
-  transfer   Transfer  @relation(fields: [transferId], references: [id], onDelete: Cascade)
-  unitId     String
-  unit       Unit      @relation(fields: [unitId], references: [id])
-  fromState  UnitState
-
-  @@unique([transferId, unitId])
-}
-
-model CountSession {
-  id             String       @id @default(cuid())
-  organisationId String
-  organisation   Organisation @relation(fields: [organisationId], references: [id])
-  locationId     String
-  status         CountStatus  @default(OPEN)
-  scanned        String[]
-  result         Json?
-  createdById    String
-  createdAt      DateTime     @default(now())
-  completedAt    DateTime?
-
-  @@index([organisationId, createdAt])
-}
-
-model ImportJob {
-  id             String       @id @default(cuid())
-  organisationId String
-  organisation   Organisation @relation(fields: [organisationId], references: [id])
-  fileName       String
-  status         ImportStatus @default(QUEUED)
-  totalRows      Int          @default(0)
-  importedRows   Int          @default(0)
-  errorRows      Int          @default(0)
-  errors         Json?
-  csv            String       @db.Text
-  createdById    String
-  createdAt      DateTime     @default(now())
-  finishedAt     DateTime?
-
-  @@index([organisationId, createdAt])
-}
-
-// Append-only history of every serial-tracked device movement.
-// Updates and deletes are blocked by a database trigger.
-model LedgerEntry {
-  id             String       @id @default(cuid())
-  organisationId String
-  organisation   Organisation @relation(fields: [organisationId], references: [id])
-  unitId         String
-  unit           Unit         @relation(fields: [unitId], references: [id])
-  identifier     String
-  type           LedgerType
-  fromLocationId String?
-  toLocationId   String?
-  fromState      UnitState?
-  toState        UnitState?
-  refType        String?
-  refId          String?
-  note           String       @default("")
-  actorId        String?
-  createdAt      DateTime     @default(now())
-
-  @@index([organisationId, createdAt])
-  @@index([unitId])
-}
 
 // Append-only history of quantity-based stock movements.
 // Positive quantities increase stock; negative quantities decrease stock.

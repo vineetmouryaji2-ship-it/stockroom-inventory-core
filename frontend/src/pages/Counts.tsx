@@ -50,6 +50,15 @@ export default function Counts() {
               <button className="secondary" onClick={() => run(() => api(`/counts/${current.id}/complete`, { method: 'POST', body: {} }), 'Count completed')}>Complete and compare</button>
             </>
           )}
+          {current?.status === 'PENDING_APPROVAL' && (
+            <div className="result">
+              <p>Count has differences. Stock has not changed yet.</p>
+              <button className="primary" onClick={() => run(() => api(`/counts/${current.id}/approve`, { method: 'POST', body: {} }), 'Count approved and adjustment recorded')}>Approve adjustment</button>
+            </div>
+          )}
+          {current?.status === 'APPROVED' && (
+            <div className="result"><p>Count approved. Adjustment movements are in the ledger.</p></div>
+          )}
           {current?.result && (
             <div className="result">
               <div className="cards small">
@@ -64,7 +73,20 @@ export default function Counts() {
               {current.result.unexpected.length > 0 && (
                 <><h4>Scanned but not expected here</h4><ul className="plain-list">{current.result.unexpected.map((u) => <li key={u.identifier}><b>{u.identifier}</b><span>{u.reason === 'UNKNOWN' ? 'Unknown unit' : `Recorded at ${locName(locations.data, u.recordedLocationId ?? null)} (${label(u.state || '')})`}</span></li>)}</ul></>
               )}
-              <small>Missing units are added to the ledger. Unit states are not changed automatically.</small>
+              {current.records && current.records.length > 0 && (
+                <><h4>Pending / approved differences</h4><Table head={['Item', 'Counted', 'System', 'Diff', 'Status']}>
+                  {current.records.map((r) => (
+                    <tr key={r.id}>
+                      <td data-label="Item">{r.itemId === 'UNKNOWN' ? 'Unknown' : r.itemId}</td>
+                      <td data-label="Counted">{r.countedQuantity}</td>
+                      <td data-label="System">{r.systemQuantity}</td>
+                      <td data-label="Diff">{r.difference}</td>
+                      <td data-label="Status">{label(r.status)}</td>
+                    </tr>
+                  ))}
+                </Table></>
+              )}
+              <small>When there is a difference, the count waits for approval. Only approval creates an adjustment in the ledger; unit states are not changed automatically.</small>
             </div>
           )}
         </Panel>

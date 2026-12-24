@@ -28,6 +28,13 @@ async function signUp(label: string): Promise<Session> {
 
 const auth = (s: Session) => ({ Authorization: `Bearer ${s.token}` });
 
+async function stockOnHand(s: Session, productId: string) {
+  // Stock on hand = number of units of this product that still exist (not sold).
+  // The product is unique per organisation, so counting by productId is tenant-safe here.
+  void s;
+  return prisma.unit.count({ where: { productId, state: { not: 'SOLD' } } });
+}
+
 async function newProduct(s: Session, sku: string) {
   const res = await request(app).post('/api/items/products').set(auth(s)).send({ category: 'PHONE', brand: 'Acme', model: 'X1', sku });
   expect(res.status).toBe(201);
@@ -139,10 +146,66 @@ describe.skipIf(!run)('StockRoom API', () => {
     await request(app).post(`/api/counts/${session.body.id}/scan`).set(auth(a)).send({ identifiers: [`counta${stamp}`, `NOSUCH${stamp}`] });
     const done = await request(app).post(`/api/counts/${session.body.id}/complete`).set(auth(a));
     expect(done.status).toBe(200);
+    expect(done.body.status).toBe('PENDING_APPROVAL');
     const missing = done.body.result.missing.map((m: { identifier: string }) => m.identifier);
     expect(missing).toContain(`COUNTB${stamp}`);
     expect(missing).not.toContain(`COUNTA${stamp}`);
     expect(done.body.result.unexpected[0].reason).toBe('UNKNOWN');
+
+    // Difference creates pending records, but no adjustment in the ledger yet.
+    const records = await prisma.countRecord.findMany({ where: { countSessionId: session.body.id } });
+    expect(records.length).toBeGreaterThan(0);
+    expect(records.every((r) => r.status === 'PENDING')).toBe(true);
+    expect(await prisma.ledgerEntry.count({ where: { refType: 'COUNT', refId: session.body.id } })).toBe(0);
+
+    // Approval creates the adjustment movement in the ledger.
+    const approved = await request(app).post(`/api/counts/${session.body.id}/approve`).set(auth(a)).send({});
+    expect(approved.status).toBe(200);
+    expect(approved.body.status).toBe('APPROVED');
+    const adjustments = await prisma.ledgerEntry.findMany({ where: { refType: 'COUNT', refId: session.body.id, type: 'COUNT_ADJUSTMENT' } });
+    expect(adjustments.length).toBeGreaterThan(0);
+    expect((await prisma.countRecord.findMany({ where: { countSessionId: session.body.id } })).every((r) => r.status === 'APPROVED')).toBe(true);
+  });
+
+  it('a count with no difference needs no approval and creates no adjustment', async () => {
+    const product = await newProduct(a, 'COUNT-OK');
+    const identifier = `COUNTOK${stamp}`;
+    await receive(a, product, identifier);
+    const session = await request(app).post('/api/counts').set(auth(a)).send({ locationId: a.locations['WH-MAIN'] });
+    expect(session.status).toBe(201);
+    const unitsAtLocation = await prisma.unit.findMany({
+      where: { locationId: a.locations['WH-MAIN'] },
+      select: { identifier: true },
+    });
+    await request(app).post(`/api/counts/${session.body.id}/scan`).set(auth(a)).send({
+      identifiers: unitsAtLocation.map((unit) => unit.identifier),
+    });
+    const done = await request(app).post(`/api/counts/${session.body.id}/complete`).set(auth(a));
+    expect(done.status).toBe(200);
+    expect(done.body.status).toBe('COMPLETED');
+    expect(await prisma.countRecord.count({ where: { countSessionId: session.body.id } })).toBe(0);
+    expect(await prisma.ledgerEntry.count({ where: { refType: 'COUNT', refId: session.body.id, type: 'COUNT_ADJUSTMENT' } })).toBe(0);
+  });
+
+  it('50 parallel receipts on one item leave stock equal to the sum of its movements', async () => {
+    const productId = await newProduct(a, `PARALLEL-${stamp}`);
+    const count = 50;
+    const requests = Array.from({ length: count }, (_, i) =>
+      receive(a, productId, `PAR${stamp}-${String(i).padStart(3, '0')}`),
+    );
+    const responses = await Promise.all(requests);
+    expect(responses.every((r) => r.status === 201)).toBe(true);
+
+    const stock = await stockOnHand(a, productId);
+    const received = await prisma.ledgerEntry.count({
+      where: { unit: { productId }, type: 'RECEIVED' },
+    });
+    const sold = await prisma.ledgerEntry.count({
+      where: { unit: { productId }, type: 'SOLD' },
+    });
+    expect(stock).toBe(count);
+    expect(received - sold).toBe(count); // stock on hand equals sum of movements
+    expect(stock).toBe(received - sold);
   });
 
   it('ledger rows cannot be changed or deleted, even directly in the database', async () => {
@@ -185,6 +248,7 @@ describe.skipIf(!run)('StockRoom API', () => {
     expect(balance.body.items).toHaveLength(1);
     expect(balance.body.items[0].quantityOnHand).toBe(15);
   });
+
 
   it('does not allow one organisation to read another organisation movements', async () => {
     const product = await newProduct(a, 'MOVEMENT-TENANT-1');
@@ -388,5 +452,115 @@ describe.skipIf(!run)('StockRoom API', () => {
   });
 
   expect(unchangedOriginal.quantity).toBe(20);
-});
+  });
+  it('item variant codes are unique within an organisation but allowed across organisations', async () => {
+    const code = `VAR-${stamp}`;
+    const productA = await newProduct(a, `VAR-SKU-A-${stamp}`);
+    const productB = await newProduct(b, `VAR-SKU-B-${stamp}`);
+
+    await prisma.itemVariant.create({
+      data: {
+        organisationId: (await prisma.organisation.findFirstOrThrow({
+          where: { users: { some: { email: `a-${stamp}@example.com` } } }
+        })).id,
+        productId: productA,
+        name: 'Variant A',
+        code
+      }
+    });
+
+    await expect(
+      prisma.itemVariant.create({
+        data: {
+          organisationId: (await prisma.organisation.findFirstOrThrow({
+            where: { users: { some: { email: `a-${stamp}@example.com` } } }
+          })).id,
+          productId: productA,
+          name: 'Duplicate Variant',
+          code
+        }
+      })
+    ).rejects.toThrow();
+
+    await prisma.itemVariant.create({
+      data: {
+        organisationId: (await prisma.organisation.findFirstOrThrow({
+          where: { users: { some: { email: `b-${stamp}@example.com` } } }
+        })).id,
+        productId: productB,
+        name: 'Variant B',
+        code
+      }
+    });
+  });
+  it('supports partial purchase order receiving and updates the remaining quantity', async () => {
+    const product = await newProduct(a, `PO-PARTIAL-${stamp}`);
+    const po = await request(app).post('/api/purchase-orders').set(auth(a)).send({
+      reference: `PO-PARTIAL-${stamp}`,
+      supplier: 'Acme',
+      items: [{ productId: product, orderedQuantity: 5 }]
+    });
+
+    expect(po.status).toBe(201);
+
+    const first = await request(app).post('/api/receiving').set(auth(a)).send({
+      purchaseOrderId: po.body.id,
+      locationId: a.locations['WH-MAIN'],
+      reference: `PO-PARTIAL-DN1-${stamp}`,
+      supplier: 'Acme',
+      items: [1, 2, 3].map(n => ({ productId: product, identifier: `POPART${stamp}${n}` }))
+    });
+
+    expect(first.status).toBe(201);
+
+    let list = await request(app).get('/api/purchase-orders').set(auth(a));
+    let saved = list.body.find((item: { id: string }) => item.id === po.body.id);
+
+    expect(saved.status).toBe('PARTIALLY_RECEIVED');
+    expect(saved.items[0].receivedQuantity).toBe(3);
+    expect(saved.items[0].orderedQuantity - saved.items[0].receivedQuantity).toBe(2);
+
+    const second = await request(app).post('/api/receiving').set(auth(a)).send({
+      purchaseOrderId: po.body.id,
+      locationId: a.locations['WH-MAIN'],
+      reference: `PO-PARTIAL-DN2-${stamp}`,
+      supplier: 'Acme',
+      items: [4, 5].map(n => ({ productId: product, identifier: `POPART${stamp}${n}` }))
+    });
+
+    expect(second.status).toBe(201);
+
+    list = await request(app).get('/api/purchase-orders').set(auth(a));
+    saved = list.body.find((item: { id: string }) => item.id === po.body.id);
+
+    expect(saved.status).toBe('RECEIVED');
+    expect(saved.items[0].receivedQuantity).toBe(5);
+  });
+
+  it('rejects purchase order over-receiving and saves no receipt', async () => {
+    const product = await newProduct(a, `PO-OVER-${stamp}`);
+    const po = await request(app).post('/api/purchase-orders').set(auth(a)).send({
+      reference: `PO-OVER-${stamp}`,
+      supplier: 'Acme',
+      items: [{ productId: product, orderedQuantity: 5 }]
+    });
+
+    expect(po.status).toBe(201);
+
+    const overReceipt = await request(app).post('/api/receiving').set(auth(a)).send({
+      purchaseOrderId: po.body.id,
+      locationId: a.locations['WH-MAIN'],
+      reference: `PO-OVER-DN-${stamp}`,
+      supplier: 'Acme',
+      items: [1, 2, 3, 4, 5, 6].map(n => ({ productId: product, identifier: `POOVER${stamp}${n}` }))
+    });
+
+    expect(overReceipt.status).toBe(422);
+
+    const list = await request(app).get('/api/purchase-orders').set(auth(a));
+    const saved = list.body.find((item: { id: string }) => item.id === po.body.id);
+
+    expect(saved.status).toBe('OPEN');
+    expect(saved.items[0].receivedQuantity).toBe(0);
+  });
 });

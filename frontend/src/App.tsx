@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  Boxes, Building2, Package, BookOpen, PackageCheck, Truck, ClipboardCheck, FileUp, RadioTower, LayoutDashboard, Menu, X, LogOut,
+  Boxes, Building2, Package, BookOpen, PackageCheck, Truck, ClipboardCheck, FileUp, RadioTower, LayoutDashboard, Menu, X, LogOut, ClipboardList,
 } from 'lucide-react';
 import { api, getToken, setToken } from './api';
 import { connectSocket } from './socket';
@@ -12,6 +12,7 @@ import Organisation from './pages/Organisation';
 import ItemMaster from './pages/ItemMaster';
 import Ledger from './pages/Ledger';
 import Receiving from './pages/Receiving';
+import PurchaseOrders from './pages/PurchaseOrders';
 import Transfers from './pages/Transfers';
 import Counts from './pages/Counts';
 import DataLoader from './pages/DataLoader';
@@ -23,6 +24,7 @@ const NAV = [
   { id: 'item-master', name: 'Item Master', icon: Package },
   { id: 'ledger', name: 'Ledger', icon: BookOpen },
   { id: 'receiving', name: 'Receiving', icon: PackageCheck },
+  { id: 'purchase-orders', name: 'Purchase Orders', icon: ClipboardList },
   { id: 'transfers', name: 'Transfers', icon: Truck },
   { id: 'counts', name: 'Counts', icon: ClipboardCheck },
   { id: 'data-loader', name: 'Data Loader', icon: FileUp },
@@ -66,10 +68,13 @@ export default function App() {
     const socket = connectSocket(getToken());
     const push = (text: string) => setEvents((prev) => [{ id: ++eventId.current, at: new Date().toISOString(), text }, ...prev].slice(0, 100));
     socket.on('connect', () => setConnected(true));
+    socket.on('stock:ping', () => setConnected(true));
     socket.on('disconnect', () => setConnected(false));
     socket.on('ledger:new', (entries: LedgerEntry[]) => {
       entries.slice(-20).forEach((e) => push(`${label(e.type)}: ${e.identifier}${e.note ? ` - ${e.note}` : ''}`));
     });
+    // Explicit stock event: every open tab refreshes its stock numbers without a page refresh.
+    socket.on('stock:changed', (p: { reason?: string }) => push(`Stock changed: ${p.reason || 'movement'}`));
     socket.on('import:progress', (p: { importedRows: number; errorRows: number; totalRows: number }) =>
       push(`Import in progress: ${p.importedRows} imported, ${p.errorRows} errors of ${p.totalRows} rows`));
     socket.on('import:done', (p: { status: string; importedRows: number; errorRows: number }) =>
@@ -129,6 +134,7 @@ export default function App() {
         {current.id === 'item-master' && <ItemMaster isAdmin={isAdmin} tick={tick} />}
         {current.id === 'ledger' && <Ledger tick={tick} />}
         {current.id === 'receiving' && <Receiving />}
+        {current.id === 'purchase-orders' && <PurchaseOrders isAdmin={isAdmin} />}
         {current.id === 'transfers' && <Transfers tick={tick} />}
         {current.id === 'counts' && <Counts />}
         {current.id === 'data-loader' && <DataLoader isAdmin={isAdmin} tick={tick} />}

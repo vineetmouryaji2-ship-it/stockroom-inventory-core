@@ -13,8 +13,11 @@ const jobSelect = {
   status: true,
   totalRows: true,
   importedRows: true,
+  correctedRows: true,
+  skippedRows: true,
   errorRows: true,
   errors: true,
+  report: true,
   createdAt: true,
   finishedAt: true,
 } as const;
