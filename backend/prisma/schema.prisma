@@ -19,7 +19,8 @@ model Organisation {
   itemVariants ItemVariant[]
   ledger       LedgerEntry[]
   locations    Location[]
-  products     Product[]
+  products     Product[]
+
   purchaseOrders PurchaseOrder[]
   receivings   Receiving[]
   sites        Site[]
@@ -27,6 +28,7 @@ model Organisation {
   transfers    Transfer[]
   units        Unit[]
   users        User[]
+  stockMovements StockMovement[]
 }
 
 model User {
@@ -42,9 +44,10 @@ model User {
 
   organisation Organisation @relation(fields: [organisationId], references: [id])
   staffRole    StaffRole?   @relation(fields: [staffRoleId], references: [id])
-
+stockMovements StockMovement[] @relation("StockMovementActor")
   @@index([organisationId])
   @@index([staffRoleId])
+  @@unique([organisationId, id])
 }
 
 model Site {
@@ -94,6 +97,8 @@ model Location {
 
   @@unique([organisationId, code])
   @@index([siteId])
+  @@unique([organisationId, id])
+  stockMovements StockMovement[]
 }
 
 model Product {
@@ -105,12 +110,15 @@ model Product {
   sku            String
   createdAt      DateTime @default(now())
 
-  variants     ItemVariant[]
+  variants     ItemVariant[]
+
   purchaseOrderItems PurchaseOrderItem[]
   organisation Organisation  @relation(fields: [organisationId], references: [id])
   units        Unit[]
 
   @@unique([organisationId, sku])
+  @@unique([organisationId, id])
+  stockMovements StockMovement[]
 }
 
 model ItemVariant {
@@ -161,14 +169,16 @@ model Receiving {
   organisationId String
   locationId     String
   reference      String
-  supplier       String   @default("")
+  supplier       String   @default("")
+
   purchaseOrderId String?
   createdById    String
   createdAt      DateTime @default(now())
 
   organisation Organisation @relation(fields: [organisationId], references: [id])
   units        Unit[]
-
+
+
   purchaseOrder PurchaseOrder? @relation(fields: [purchaseOrderId], references: [id])
   @@index([organisationId, createdAt])
 }
@@ -390,4 +400,38 @@ enum LedgerType {
   SOLD
   COUNT_MISSING
   COUNT_ADJUSTMENT
+}
+
+
+// Append-only history of quantity-based stock movements.
+// Positive quantities increase stock; negative quantities decrease stock.
+// Corrections are recorded as new movements linked to the original.
+model StockMovement {
+  id             String @id @default(cuid())
+
+  organisationId String
+  organisation   Organisation @relation(fields: [organisationId], references: [id])
+
+  productId      String
+  product        Product @relation(fields: [organisationId, productId], references: [organisationId, id])
+
+  locationId     String
+  location       Location @relation(fields: [organisationId, locationId], references: [organisationId, id])
+
+  quantity       Int
+
+  actorId        String
+  actor          User @relation("StockMovementActor", fields: [organisationId, actorId], references: [organisationId, id])
+
+  businessDate   DateTime @default(now()) @db.Date
+  createdAt      DateTime @default(now())
+
+  correctionOfId String?
+  correctionOf   StockMovement? @relation("StockMovementCorrections", fields: [organisationId, correctionOfId], references: [organisationId, id], onDelete: Restrict)
+  corrections    StockMovement[] @relation("StockMovementCorrections")
+
+  @@unique([organisationId, id])
+  @@unique([correctionOfId])
+  @@index([organisationId, productId, locationId, businessDate])
+  @@index([organisationId, createdAt])
 }
