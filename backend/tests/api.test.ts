@@ -329,4 +329,64 @@ describe.skipIf(!run)('StockRoom API', () => {
     expect(balance.status).toBe(200);
     expect(balance.body.items[0].quantityOnHand).toBe(0);
   });
+  it('allows only one correction when two requests arrive simultaneously', async () => {
+  const product = await newProduct(a, 'MOVEMENT-CONCURRENT-CORRECTION');
+  const locationId = a.locations['WH-MAIN'];
+
+  // Create the original movement.
+  const original = await request(app)
+    .post('/api/movements')
+    .set(auth(a))
+    .send({
+      productId: product,
+      locationId,
+      quantity: 20,
+    });
+
+  expect(original.status).toBe(201);
+
+  // Submit two corrections simultaneously.
+  const corrections = await Promise.all([
+    request(app)
+      .post('/api/movements')
+      .set(auth(a))
+      .send({
+        productId: product,
+        locationId,
+        quantity: -20,
+        correctionOfId: original.body.id,
+      }),
+
+    request(app)
+      .post('/api/movements')
+      .set(auth(a))
+      .send({
+        productId: product,
+        locationId,
+        quantity: -20,
+        correctionOfId: original.body.id,
+      }),
+  ]);
+
+  const statuses = corrections.map((response) => response.status);
+
+  expect(statuses.filter((status) => status === 201)).toHaveLength(1);
+  expect(statuses.filter((status) => status === 409)).toHaveLength(1);
+
+  // Confirm that only one correction was stored.
+  const savedCorrections = await prisma.stockMovement.findMany({
+    where: {
+      correctionOfId: original.body.id,
+    },
+  });
+
+  expect(savedCorrections).toHaveLength(1);
+
+  // Confirm the original movement was not changed.
+  const unchangedOriginal = await prisma.stockMovement.findUniqueOrThrow({
+    where: { id: original.body.id },
+  });
+
+  expect(unchangedOriginal.quantity).toBe(20);
+});
 });

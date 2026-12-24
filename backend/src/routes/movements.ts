@@ -37,75 +37,126 @@ router.post(
     const body = movementBody.parse(req.body);
     const businessDate = parseBusinessDate(body.businessDate);
 
-    const [product, location] = await Promise.all([
-      prisma.product.findFirst({
-        where: {
-          id: body.productId,
-          organisationId: user.organisationId,
-        },
-      }),
-      prisma.location.findFirst({
-        where: {
-          id: body.locationId,
-          organisationId: user.organisationId,
-        },
-      }),
-    ]);
+    const movement = await prisma.$transaction(async (tx) => {
+      // Lock this organisation/product/location combination.
+      // Concurrent movements for the same stock balance must wait.
+      const lockKey = `${user.organisationId}:${body.productId}:${body.locationId}`;
 
-    if (!product) throw new HttpError(404, 'Product not found');
-    if (!location) throw new HttpError(404, 'Location not found');
+      await tx.$executeRaw`
+  SELECT pg_advisory_xact_lock(hashtextextended(${lockKey}, 0))
+`;
 
-    // A correction must reverse the original movement, never edit it.
-    if (body.correctionOfId) {
-      const original = await prisma.stockMovement.findFirst({
-        where: {
-          id: body.correctionOfId,
+      const [product, location] = await Promise.all([
+        tx.product.findFirst({
+          where: {
+            id: body.productId,
+            organisationId: user.organisationId,
+          },
+        }),
+        tx.location.findFirst({
+          where: {
+            id: body.locationId,
+            organisationId: user.organisationId,
+          },
+        }),
+      ]);
+
+      if (!product) throw new HttpError(404, 'Product not found');
+      if (!location) throw new HttpError(404, 'Location not found');
+
+      // A correction must reverse the original movement.
+      if (body.correctionOfId) {
+        const original = await tx.stockMovement.findFirst({
+          where: {
+            id: body.correctionOfId,
+            organisationId: user.organisationId,
+          },
+        });
+
+        if (!original) {
+          throw new HttpError(404, 'Original movement not found');
+        }
+
+        if (
+          original.productId !== body.productId ||
+          original.locationId !== body.locationId
+        ) {
+          throw new HttpError(
+            422,
+            'Correction must use the original product and location',
+          );
+        }
+
+        if (body.quantity !== -original.quantity) {
+          throw new HttpError(
+            422,
+            'Correction quantity must reverse the original movement',
+          );
+        }
+
+        if (original.correctionOfId) {
+          throw new HttpError(
+            422,
+            'A correction entry cannot itself be corrected',
+          );
+        }
+
+        const existingCorrection = await tx.stockMovement.findFirst({
+          where: {
+            correctionOfId: body.correctionOfId,
+            organisationId: user.organisationId,
+          },
+        });
+
+        if (existingCorrection) {
+          throw new HttpError(
+            409,
+            'This movement has already been corrected',
+          );
+        }
+      }
+
+      // Calculate the current balance while holding the lock.
+      if (body.quantity < 0) {
+        const balance = await tx.stockMovement.aggregate({
+          where: {
+            organisationId: user.organisationId,
+            productId: body.productId,
+            locationId: body.locationId,
+          },
+          _sum: {
+            quantity: true,
+          },
+        });
+
+        const availableStock = balance._sum.quantity ?? 0;
+        const requestedStockOut = Math.abs(body.quantity);
+
+        if (requestedStockOut > availableStock) {
+          throw new HttpError(
+            409,
+            `Insufficient stock. Available: ${availableStock}, requested: ${requestedStockOut}`,
+          );
+        }
+      }
+
+      return tx.stockMovement.create({
+        data: {
           organisationId: user.organisationId,
+          productId: body.productId,
+          locationId: body.locationId,
+          quantity: body.quantity,
+          actorId: user.id,
+          ...(businessDate ? { businessDate } : {}),
+          ...(body.correctionOfId
+            ? { correctionOfId: body.correctionOfId }
+            : {}),
+        },
+        include: {
+          product: true,
+          location: true,
         },
       });
-
-      if (!original) throw new HttpError(404, 'Original movement not found');
-
-      if (
-        original.productId !== body.productId ||
-        original.locationId !== body.locationId
-      ) {
-        throw new HttpError(422, 'Correction must use the original product and location');
-      }
-
-      if (body.quantity !== -original.quantity) {
-        throw new HttpError(422, 'Correction quantity must reverse the original movement');
-      }
-
-      if (original.correctionOfId) {
-        throw new HttpError(422, 'A correction entry cannot itself be corrected');
-      }
-      const existingCorrection = await prisma.stockMovement.findFirst({
-  where: {
-    correctionOfId: body.correctionOfId,
-    organisationId: user.organisationId,
-  },
-});
-
-if (existingCorrection) {
-  throw new HttpError(409, 'This movement has already been corrected');
-}
-    }
-
-    const movement = await prisma.stockMovement.create({
-      data: {
-        organisationId: user.organisationId,
-        productId: body.productId,
-        locationId: body.locationId,
-        quantity: body.quantity,
-        actorId: user.id,
-        ...(businessDate ? { businessDate } : {}),
-        ...(body.correctionOfId ? { correctionOfId: body.correctionOfId } : {}),
-      },
-      include: {
-        product: true,
-        location: true,
-      },
     });
 
     res.status(201).json(movement);
