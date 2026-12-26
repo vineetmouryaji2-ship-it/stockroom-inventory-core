@@ -31,7 +31,7 @@ services:
       DATABASE_URL: postgres://stockroom:stockroom_dev_only@db:5432/stockroom
       REDIS_URL: redis://redis:6379
       JWT_SECRET: dev-only-change-before-deploying
-      CORS_ORIGIN: http://localhost:5173
+      CORS_ORIGIN: http://localhost:5173,http://localhost:5174
     depends_on:
       db:
         condition: service_healthy
